@@ -1,36 +1,168 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ews-banjir
 
-## Getting Started
+# Realtime Sensor Monitoring System
 
-First, run the development server:
+Desain arsitektur sistem untuk monitoring sensor secara realtime (bukan batch/file).
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+---
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## 1. Dari Batch ke Realtime
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Pada sistem produksi, data sensor dikirim setiap 1 menit melalui API, sehingga arsitektur menggunakan pendekatan event-driven.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Komponen:
 
-## Learn More
+### 1) Ingestion Layer (Data Receiver)
+- API endpoint (Node.js / Express.js)
+- Tugas:
+  - Menerima data dari sensor
+  - Validasi (format, range, timestamp)
+  - Mengirim ke message broker
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### 2) Message Broker (Queue)
+- Contoh: Apache Kafka / RabbitMQ
+- Tugas:
+  - Menangani aliran data realtime
+  - Buffer saat terjadi lonjakan data
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+---
 
-## Deploy on Vercel
+### 3) Processing Service (Realtime Engine)
+- Microservice (Node.js / Python)
+- Tugas:
+  - Menentukan status (AMAN / WASPADA / AWAS)
+  - Deteksi perubahan status
+  - Mengirim data ke:
+    - Database
+    - Notification Service
+    - WebSocket
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+---
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### 4) Database
+- Contoh: PostgreSQL / InfluxDB
+- Menyimpan:
+  - Data sensor (time-series)
+  - Status terakhir
+  - Riwayat notifikasi
+
+---
+
+### 5) Realtime UI (Frontend)
+- Menggunakan WebSocket (Socket.IO)
+- Tugas:
+  - Update dashboard tanpa refresh
+  - Menampilkan grafik dan status
+
+---
+
+### Alur Data: Sensor → API → Queue → Processing → Database + WebSocket → UI
+
+
+---
+
+## 2. Flow Notifikasi
+
+### Kapan notifikasi dikirim?
+- Hanya saat terjadi perubahan status:
+  - AMAN → WASPADA
+  - WASPADA → AWAS
+
+Opsional:
+- Reminder berkala jika masih dalam status AWAS
+
+---
+
+### Masalah Fluktuasi Data
+Contoh: 199 → 201 → 199 → 201
+
+
+Dapat menyebabkan spam notifikasi.
+
+---
+
+### Solusi:
+
+#### 1) Hysteresis
+- WASPADA naik: ≥ 200
+- Kembali AMAN: ≤ 180
+
+#### 2) Debounce
+- Status harus stabil selama 2–3 reading sebelum dianggap valid
+
+#### 3) Cooldown
+- Setelah kirim notifikasi:
+  - Tunda pengiriman ulang (misal 10 menit)
+  - Kecuali terjadi kenaikan level
+
+---
+
+### Komponen:
+- Processing Service → logika status & filtering
+- Notification Service → kirim WhatsApp/SMS (misal via Twilio)
+
+---
+
+## 3. Sensor Mati (Offline Detection)
+
+### Deteksi:
+Setiap sensor memiliki: last_seen_timestamp
+
+Jika: tidak ada data > 3x interval (misal > 3 menit)
+
+Maka: status = OFFLINE
+
+---
+
+### Implementasi:
+
+#### Heartbeat Checker
+- Background job (cron tiap 1 menit)
+- Mengecek semua sensor:
+  - Jika lewat threshold → OFFLINE
+
+---
+
+### Tampilan di Dashboard:
+- Status: OFFLINE
+- Tidak dianggap AMAN
+- Informasi tambahan:
+  - "Last seen: X menit lalu"
+
+---
+
+### Notifikasi:
+- Dikirim saat:
+  - ONLINE → OFFLINE
+- Opsional:
+  - Reminder berkala jika masih offline
+
+---
+
+### Komponen:
+- Monitoring Service / Scheduler → deteksi sensor mati
+- Notification Service → kirim alert
+
+---
+
+## Ringkasan Arsitektur
+
+Core System:
+- API Ingestion
+- Message Broker (Kafka / RabbitMQ)
+- Processing Service
+- Database
+- WebSocket (Realtime UI)
+- Notification Service
+- Monitoring Service (Sensor Offline)
+
+---
+
+## Tujuan Sistem
+
+- Realtime monitoring tanpa refresh
+- Notifikasi akurat (tidak spam)
+- Deteksi kegagalan sensor
+- Stabil terhadap fluktuasi data
